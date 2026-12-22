@@ -35,7 +35,7 @@ The plugin that connects [Jellyfin](https://jellyfin.org) to
 | **What you watch, within seconds** | Finish an episode and it is in Dimfall, with its own date. |
 | **Only what you really watched** | Stopped halfway, or the app vanished? That does not count, also when Jellyfin marks it as played. |
 | **Connected with one code** | No API key to make and no webhook to set up. |
-| **Nothing lost** | While Dimfall is away, what you watched waits on disk, for at most 30 days. |
+| **Nothing lost** | While Dimfall is away, what you watched waits on disk (up to 10,000 events). |
 
 **Planned next**
 

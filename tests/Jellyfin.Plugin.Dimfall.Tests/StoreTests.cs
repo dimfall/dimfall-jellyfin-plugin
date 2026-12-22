@@ -17,7 +17,7 @@ public sealed class StoreTests : IDisposable
         _rig.Start();
 
         Assert.Equal(1, _rig.Store.Count);
-        Assert.Equal("dfp_secret", _rig.Store.State.Key);
+        Assert.Equal(FakeDimfall.Key, _rig.Store.State.Key);
         Assert.Equal(["u1"], _rig.Store.State.Users);
     }
 
@@ -43,17 +43,17 @@ public sealed class StoreTests : IDisposable
     }
 
     [Fact]
-    public void Events_older_than_thirty_days_are_dropped()
+    public void Old_events_are_kept_for_Dimfall_to_judge()
     {
-        // Age counts against the clock and against the newest event, so each step adds a new one.
         _rig.Store.Add(Event(31));
-        _rig.Store.Add(Event(29));
         _rig.Store.Add(Event());
         _rig.Store.Flush();
-        Assert.Equal(2, _rig.Store.Count);
-        _rig.Clock.Pass(TimeSpan.FromDays(2).TotalSeconds);
+        _rig.Clock.Pass(TimeSpan.FromDays(400).TotalSeconds);
+        // One made while the clock runs far ahead must not push the others out.
         _rig.Store.Add(Event());
-        Assert.Equal(2, _rig.Store.Take(100).Count);
+        _rig.Start();
+
+        Assert.Equal(3, _rig.Store.Count);
     }
 
     [Fact]

@@ -34,7 +34,7 @@ public sealed record State
 }
 
 // One event waiting to be sent. For marks which Dimfall it was made for.
-public sealed record Queued(string Id, string UserId, DateTimeOffset At, string Json, string For = "");
+public sealed record Queued(string Id, string UserId, string Json, string For = "");
 
 // The state and the queue in the plugin's data folder. Every file is written whole under another
 // name and then renamed, so a crash leaves the old file or the new one. Events are written by a
@@ -43,8 +43,6 @@ public sealed record Queued(string Id, string UserId, DateTimeOffset At, string 
 public sealed class Store : IDisposable
 {
     public const int MaxEvents = 10_000;
-
-    public static readonly TimeSpan MaxAge = TimeSpan.FromDays(30);
 
     // How long the writer gathers events, and how long it waits after a failed write.
     private static readonly TimeSpan Gather = TimeSpan.FromMilliseconds(200);
@@ -84,6 +82,32 @@ public sealed class Store : IDisposable
     private bool _failing;
     private bool _reported;
     private bool _closed;
+
+    // Removes the data folder when the plugin is uninstalled: the keys first, then the rest, with a
+    // second try. False when something is left. delete removes a folder; tests use it to fail.
+    public static bool Erase(string folder, Action<string>? delete = null)
+    {
+        delete ??= path => Directory.Delete(path, recursive: true);
+        Try(() => File.Delete(Path.Combine(folder, "state.json")));
+        for (var attempt = 0; attempt < 2 && Directory.Exists(folder); attempt++)
+        {
+            Try(() => delete(folder));
+        }
+
+        return !Directory.Exists(folder);
+
+        static void Try(Action action)
+        {
+            try
+            {
+                action();
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+            {
+                // What is left shows in the result.
+            }
+        }
+    }
 
     // Loads what is on disk. The last argument writes a file's bytes; tests use it to fail.
     public Store(string folder, TimeProvider clock, Action<Exception>? report = null, Action<Stream, byte[]>? writeBytes = null)
@@ -342,7 +366,8 @@ public sealed class Store : IDisposable
             var id = (string?)node?["id"];
             var user = (string?)node?["userId"];
             return Guid.TryParse(id, out _) && user is not null && node?["at"] is { } at
-                ? new Queued(id!, user, at.GetValue<DateTimeOffset>(), json)
+                && at.GetValue<DateTimeOffset>() != default
+                ? new Queued(id!, user, json)
                 : null;
         }
         catch (Exception e) when (e is JsonException or InvalidOperationException or FormatException or ArgumentException)
@@ -443,27 +468,13 @@ public sealed class Store : IDisposable
         }
     }
 
-    // Drops what is older than 30 days, by the clock and also next to the newest event, so that a
-    // clock set far ahead does not empty the queue. Then drops the oldest above the maximum.
+    // Drops the oldest above the maximum. How old is too old is Dimfall's to say: our clock may be wrong.
     private void Trim()
     {
         List<string> drop;
         lock (_lock)
         {
-            if (_queue.Count == 0)
-            {
-                return;
-            }
-
-            var newest = _queue.Values.Max(q => q.At);
-            var now = _clock.GetUtcNow();
-            var oldest = (newest < now ? newest : now) - MaxAge;
-            drop = [.. _queue.Values.Where(q => q.At < oldest).Select(q => q.Id)];
-            var tooMany = _queue.Count - drop.Count - MaxEvents;
-            if (tooMany > 0)
-            {
-                drop.AddRange(_queue.Keys.Except(drop).Take(tooMany).ToList());
-            }
+            drop = [.. _queue.Keys.Take(Math.Max(0, _queue.Count - MaxEvents))];
         }
 
         if (drop.Count > 0)
