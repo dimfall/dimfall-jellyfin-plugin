@@ -78,6 +78,24 @@ public sealed class WriterTests : IDisposable
     }
 
     [Fact]
+    public void A_save_that_is_under_way_is_not_trouble()
+    {
+        Store? store = null;
+        var seen = new List<bool>();
+        store = new Store(_folder, _clock, null, (stream, bytes) =>
+        {
+            seen.Add(store?.Failing ?? false);
+            stream.Write(bytes);
+        });
+        using (store)
+        {
+            store.Update(s => s with { Name = "Den" });
+        }
+
+        Assert.DoesNotContain(true, seen);
+    }
+
+    [Fact]
     public async Task Events_added_while_others_are_removed_are_all_accounted_for()
     {
         using var store = new Store(_folder, _clock);

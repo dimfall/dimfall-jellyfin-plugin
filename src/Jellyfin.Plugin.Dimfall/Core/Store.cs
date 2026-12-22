@@ -78,6 +78,9 @@ public sealed class Store : IDisposable
     private readonly ITimer _writer;
     private State _state = new();
     private bool _stateUnsaved;
+
+    // The last save of the state failed. A save that is only under way is not trouble.
+    private bool _stateFailed;
     private bool _failing;
     private bool _reported;
     private bool _closed;
@@ -119,7 +122,7 @@ public sealed class Store : IDisposable
     public bool Unusable { get; }
 
     // Something on disk is not as it should be: the last write failed, or the state is not saved.
-    public bool Failing => Unusable || _failing || _stateUnsaved;
+    public bool Failing => Unusable || _failing || _stateFailed;
 
     public State State
     {
@@ -376,8 +379,10 @@ public sealed class Store : IDisposable
         if (_stateUnsaved && TryDisk(() => Write(_stateFile, JsonSerializer.Serialize(State, Wire.Json))))
         {
             _stateUnsaved = false;
+            _stateFailed = false;
         }
 
+        _stateFailed = _stateUnsaved;
         return !_stateUnsaved;
     }
 
