@@ -41,6 +41,11 @@ Dimfall does not need the plugin:
 
 Tell us in the [Dimfall discussions](https://github.com/dimfall/dimfall/discussions).
 
+## License
+
+[GNU General Public License v3.0](LICENSE) only, like the Jellyfin packages a plugin builds on. The
+Dimfall theme it can load is under the MIT license.
+
 ---
 
 Not affiliated with the Jellyfin project.
