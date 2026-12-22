@@ -45,12 +45,15 @@ public sealed class StoreTests : IDisposable
     [Fact]
     public void Events_older_than_thirty_days_are_dropped()
     {
+        // Age counts against the clock and against the newest event, so each step adds a new one.
         _rig.Store.Add(Event(31));
         _rig.Store.Add(Event(29));
+        _rig.Store.Add(Event());
         _rig.Store.Flush();
-        Assert.Equal(1, _rig.Store.Count);
+        Assert.Equal(2, _rig.Store.Count);
         _rig.Clock.Pass(TimeSpan.FromDays(2).TotalSeconds);
-        Assert.Empty(_rig.Store.Take(100));
+        _rig.Store.Add(Event());
+        Assert.Equal(2, _rig.Store.Take(100).Count);
     }
 
     [Fact]

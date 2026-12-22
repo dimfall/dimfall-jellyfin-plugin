@@ -11,6 +11,7 @@ public static class Messages
     public const string PlainHttp = "This address uses plain http outside a private network, so the keys travel unprotected. Use https if you can.";
     public const string Disconnected = "Disconnected. Dimfall may still read this server with the API key named Dimfall; to stop that, remove the server in Dimfall and delete the key under Dashboard, API Keys.";
     public const string DisconnectedUntold = "Disconnected here, but Dimfall could not be told. Disconnect the plugin in Dimfall too: Manage, Media servers.";
+    public const string NotSaved = "But this could not be saved, so a restart may bring the connection back. The plugin keeps trying.";
 
     public static string Connected(string? earlier) => earlier is null
         ? "Connected."

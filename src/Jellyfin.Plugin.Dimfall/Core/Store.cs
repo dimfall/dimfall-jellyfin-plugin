@@ -1,3 +1,5 @@
+using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 
@@ -31,7 +33,8 @@ public sealed record State
     public string? Problem { get; init; }
 }
 
-public sealed record Queued(string Id, string UserId, DateTimeOffset At, string Json);
+// One event waiting to be sent. For marks which Dimfall it was made for.
+public sealed record Queued(string Id, string UserId, DateTimeOffset At, string Json, string For = "");
 
 // The state and the queue in the plugin's data folder. Every file is written whole under another
 // name and then renamed, so a crash leaves the old file or the new one. Events are written by a
@@ -45,7 +48,7 @@ public sealed class Store : IDisposable
 
     // How long the writer gathers events, and how long it waits after a failed write.
     private static readonly TimeSpan Gather = TimeSpan.FromMilliseconds(200);
-    private static readonly TimeSpan Again = TimeSpan.FromSeconds(5);
+    private static readonly TimeSpan RetryAfterFailure = TimeSpan.FromSeconds(5);
 
     // _disk is taken before _lock, never the other way round. Adding an event and reading need only
     // _lock, so Jellyfin's event handlers never wait for the disk.
@@ -53,26 +56,42 @@ public sealed class Store : IDisposable
     private readonly object _lock = new();
     private readonly TimeProvider _clock;
     private readonly Action<Exception>? _report;
+    private readonly Action<Stream, byte[]> _writeBytes;
     private readonly string _stateFile;
     private readonly string _queueDir;
+
+    // Every event that waits, oldest ID first.
     private readonly SortedDictionary<string, Queued> _queue = new(StringComparer.Ordinal);
+
+    // Which events each file on disk holds, so that removing some rewrites only that file.
     private readonly Dictionary<string, HashSet<string>> _files = [];
+
+    // The same the other way round: the file an event is in.
     private readonly Dictionary<string, string> _fileOf = [];
+
+    // Events that are in memory only, waiting for the writer.
     private readonly HashSet<string> _unwritten = [];
-    private readonly Timer _writer;
+
+    // The file name a failed batch keeps for its next try, per Dimfall.
+    private readonly Dictionary<string, string> _retryFile = [];
+
+    private readonly ITimer _writer;
     private State _state = new();
+    private bool _stateUnsaved;
     private bool _failing;
     private bool _reported;
     private bool _closed;
 
-    public Store(string folder, TimeProvider clock, Action<Exception>? report = null)
+    // Loads what is on disk. The last argument writes a file's bytes; tests use it to fail.
+    public Store(string folder, TimeProvider clock, Action<Exception>? report = null, Action<Stream, byte[]>? writeBytes = null)
     {
         Folder = folder;
         _clock = clock;
         _report = report;
+        _writeBytes = writeBytes ?? ((stream, bytes) => stream.Write(bytes));
         _stateFile = Path.Combine(folder, "state.json");
         _queueDir = Path.Combine(folder, "queue");
-        _writer = new Timer(_ => Flush(), null, Timeout.Infinite, Timeout.Infinite);
+        _writer = clock.CreateTimer(_ => WriteInBackground(), null, Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
         try
         {
             Directory.CreateDirectory(_queueDir);
@@ -81,9 +100,10 @@ public sealed class Store : IDisposable
             File.Delete(probe);
             Load();
         }
-        catch (Exception e) when (IsDiskTrouble(e))
+        catch (Exception e)
         {
-            // Nothing on disk is touched from here on, so what is there stays as it is.
+            // Whatever went wrong, Jellyfin has to start. Nothing on disk is touched from here on,
+            // so what is there stays as it is.
             Unusable = true;
             _state = new State();
             _queue.Clear();
@@ -98,8 +118,8 @@ public sealed class Store : IDisposable
     // The folder could not be used at the start: nothing is kept over a restart.
     public bool Unusable { get; }
 
-    // A file could not be written or removed, the last time we tried.
-    public bool Failing => Unusable || _failing;
+    // Something on disk is not as it should be: the last write failed, or the state is not saved.
+    public bool Failing => Unusable || _failing || _stateUnsaved;
 
     public State State
     {
@@ -123,6 +143,7 @@ public sealed class Store : IDisposable
         }
     }
 
+    // Changes the state at once and saves it. A save that fails is tried again by the writer.
     public State Update(Func<State, State> change)
     {
         lock (_disk)
@@ -136,31 +157,36 @@ public sealed class Store : IDisposable
                     _state = next;
                 }
 
-                Disk(() => Write(_stateFile, JsonSerializer.Serialize(next, Wire.Json)));
+                _stateUnsaved = true;
+                if (!SaveState())
+                {
+                    Schedule(RetryAfterFailure);
+                }
             }
 
             return next;
         }
     }
 
-    // In the queue at once, on disk within a second.
+    // Puts an event in the queue at once; the writer has it on disk within a second. It is marked
+    // for the Dimfall that is paired now. After Dispose it is written straight away.
     public void Add(string json)
     {
-        var queued = Parse(json) ?? throw new ArgumentException("Not an event", nameof(json));
+        var parsed = Parse(json) ?? throw new ArgumentException("Not an event", nameof(json));
         bool closed;
         lock (_lock)
         {
-            _queue[queued.Id] = queued;
+            _queue[parsed.Id] = parsed with { For = Tag(_state.Url) };
             if (Unusable)
             {
                 return;
             }
 
-            _unwritten.Add(queued.Id);
+            _unwritten.Add(parsed.Id);
             closed = _closed;
-            if (!closed && _unwritten.Count == 1)
+            if (_unwritten.Count == 1)
             {
-                _writer.Change(Gather, Timeout.InfiniteTimeSpan);
+                Schedule(Gather);
             }
         }
 
@@ -170,48 +196,49 @@ public sealed class Store : IDisposable
         }
     }
 
-    // Writes what waits to be written, and drops what is too old or too much.
+    // Writes what still waits for the disk, and drops what is too old or too much.
     public void Flush()
     {
         lock (_disk)
         {
             Trim();
-            List<Queued> batch;
+            var saved = SaveState();
+            List<Queued> waiting;
             lock (_lock)
             {
-                batch = [.. _unwritten.Order(StringComparer.Ordinal).Select(id => _queue[id])];
+                waiting = [.. _unwritten.Order(StringComparer.Ordinal).Select(id => _queue[id])];
             }
 
-            if (batch.Count == 0)
+            foreach (var batch in waiting.GroupBy(q => q.For))
             {
-                return;
+                saved &= WriteBatch(batch.Key, [.. batch]);
             }
 
-            var file = Path.Combine(_queueDir, Guid.CreateVersion7() + ".json");
-            var written = Disk(() => Write(file, Lines(batch)));
             lock (_lock)
             {
-                if (written)
+                if (_unwritten.Count > 0 || _stateUnsaved)
                 {
-                    _files[file] = [.. batch.Select(q => q.Id)];
-                    batch.ForEach(q => _fileOf[q.Id] = file);
-                    _unwritten.ExceptWith(batch.Select(q => q.Id));
-                }
-
-                if (_unwritten.Count > 0 && !_closed)
-                {
-                    _writer.Change(written ? Gather : Again, Timeout.InfiniteTimeSpan);
+                    Schedule(saved ? Gather : RetryAfterFailure);
                 }
             }
         }
     }
 
-    // The oldest events first.
+    // The first events in the order of their IDs, which is the order they were made in (two of the
+    // same millisecond in no set order). Events made for another Dimfall are dropped here.
     public IReadOnlyList<Queued> Take(int count)
     {
         lock (_disk)
         {
             Trim();
+            List<string> others;
+            lock (_lock)
+            {
+                var current = Tag(_state.Url);
+                others = [.. _queue.Values.Where(q => q.For != current).Select(q => q.Id)];
+            }
+
+            Remove(others);
             lock (_lock)
             {
                 return [.. _queue.Values.Take(count)];
@@ -219,6 +246,7 @@ public sealed class Store : IDisposable
         }
     }
 
+    // Takes events out of the queue and rewrites or deletes the files that held them.
     public void Remove(IEnumerable<string> ids)
     {
         lock (_disk)
@@ -250,7 +278,7 @@ public sealed class Store : IDisposable
                     }
                 }
 
-                Disk(() =>
+                TryDisk(() =>
                 {
                     if (left.Count == 0)
                     {
@@ -279,6 +307,7 @@ public sealed class Store : IDisposable
         }
     }
 
+    // Stops the writer and writes what still waits.
     public void Dispose()
     {
         lock (_lock)
@@ -292,14 +321,92 @@ public sealed class Store : IDisposable
         }
 
         _writer.Dispose();
-        Flush();
+        WriteInBackground();
     }
+
+    // The URL as a short name that fits in a file name.
+    private static string Tag(string? url) =>
+        url is null ? "none" : Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(url)))[..12];
 
     private static string Lines(IEnumerable<Queued> events) => string.Join('\n', events.Select(q => q.Json));
 
-    private static bool IsDiskTrouble(Exception e) => e is IOException or UnauthorizedAccessException;
+    // One line of a queue file, or null when it is damaged.
+    private static Queued? Parse(string json)
+    {
+        try
+        {
+            var node = JsonNode.Parse(json);
+            var id = (string?)node?["id"];
+            var user = (string?)node?["userId"];
+            return Guid.TryParse(id, out _) && user is not null && node?["at"] is { } at
+                ? new Queued(id!, user, at.GetValue<DateTimeOffset>(), json)
+                : null;
+        }
+        catch (Exception e) when (e is JsonException or InvalidOperationException or FormatException or ArgumentException)
+        {
+            // ArgumentException: the same property twice.
+            return null;
+        }
+    }
 
-    private bool Disk(Action action)
+    // The writer's turn. Nothing may escape: on a timer's thread it would end Jellyfin.
+    private void WriteInBackground()
+    {
+        try
+        {
+            Flush();
+        }
+        catch (Exception e)
+        {
+            Report(e);
+            Schedule(RetryAfterFailure);
+        }
+    }
+
+    private void Schedule(TimeSpan wait)
+    {
+        if (!_closed && !Unusable)
+        {
+            _writer.Change(wait, Timeout.InfiniteTimeSpan);
+        }
+    }
+
+    private bool SaveState()
+    {
+        if (_stateUnsaved && TryDisk(() => Write(_stateFile, JsonSerializer.Serialize(State, Wire.Json))))
+        {
+            _stateUnsaved = false;
+        }
+
+        return !_stateUnsaved;
+    }
+
+    private bool WriteBatch(string tag, List<Queued> batch)
+    {
+        if (!_retryFile.TryGetValue(tag, out var file))
+        {
+            file = Path.Combine(_queueDir, $"{tag}.{Guid.CreateVersion7()}.json");
+        }
+
+        if (!TryDisk(() => Write(file, Lines(batch))))
+        {
+            _retryFile[tag] = file;
+            return false;
+        }
+
+        _retryFile.Remove(tag);
+        lock (_lock)
+        {
+            _files[file] = [.. batch.Select(q => q.Id)];
+            batch.ForEach(q => _fileOf[q.Id] = file);
+            _unwritten.ExceptWith(batch.Select(q => q.Id));
+        }
+
+        return true;
+    }
+
+    // Runs one disk operation and says whether it worked.
+    private bool TryDisk(Action action)
     {
         if (Unusable)
         {
@@ -310,9 +417,10 @@ public sealed class Store : IDisposable
         {
             action();
             _failing = false;
+            _reported = false;
             return true;
         }
-        catch (Exception e) when (IsDiskTrouble(e))
+        catch (Exception e)
         {
             _failing = true;
             Report(e);
@@ -320,7 +428,7 @@ public sealed class Store : IDisposable
         }
     }
 
-    // Once: a full disk would otherwise fill the log as well.
+    // Once until something works again: a full disk would otherwise fill the log as well.
     private void Report(Exception e)
     {
         if (!_reported)
@@ -330,14 +438,22 @@ public sealed class Store : IDisposable
         }
     }
 
+    // Drops what is older than 30 days, by the clock and also next to the newest event, so that a
+    // clock set far ahead does not empty the queue. Then drops the oldest above the maximum.
     private void Trim()
     {
         List<string> drop;
         lock (_lock)
         {
-            var oldest = _clock.GetUtcNow() - MaxAge;
+            if (_queue.Count == 0)
+            {
+                return;
+            }
+
+            var newest = _queue.Values.Max(q => q.At);
+            var now = _clock.GetUtcNow();
+            var oldest = (newest < now ? newest : now) - MaxAge;
             drop = [.. _queue.Values.Where(q => q.At < oldest).Select(q => q.Id)];
-            // UUIDv7 sorts by time, so the first ones are the oldest.
             var tooMany = _queue.Count - drop.Count - MaxEvents;
             if (tooMany > 0)
             {
@@ -351,6 +467,7 @@ public sealed class Store : IDisposable
         }
     }
 
+    // Reads the state and the queue, and clears away what is half written or for another Dimfall.
     private void Load()
     {
         if (File.Exists(_stateFile))
@@ -366,14 +483,16 @@ public sealed class Store : IDisposable
             }
         }
 
+        var current = Tag(_state.Url);
         foreach (var file in Directory.EnumerateFiles(_queueDir))
         {
-            var events = file.EndsWith(".json", StringComparison.Ordinal)
+            var name = Path.GetFileName(file).Split('.');
+            var tag = name.Length == 3 ? name[0] : "none";
+            var events = name[^1] == "json" && tag == current
                 ? File.ReadAllText(file).Split('\n').Select(Parse).OfType<Queued>().ToList()
                 : [];
             if (events.Count == 0)
             {
-                // Half written or damaged.
                 File.Delete(file);
                 continue;
             }
@@ -381,7 +500,7 @@ public sealed class Store : IDisposable
             _files[file] = [.. events.Select(q => q.Id)];
             foreach (var queued in events)
             {
-                _queue[queued.Id] = queued;
+                _queue[queued.Id] = queued with { For = tag };
                 _fileOf[queued.Id] = file;
             }
         }
@@ -389,24 +508,8 @@ public sealed class Store : IDisposable
         Trim();
     }
 
-    private static Queued? Parse(string json)
-    {
-        try
-        {
-            var node = JsonNode.Parse(json);
-            var id = (string?)node?["id"];
-            var user = (string?)node?["userId"];
-            return Guid.TryParse(id, out _) && user is not null && node?["at"] is { } at
-                ? new Queued(id!, user, at.GetValue<DateTimeOffset>(), json)
-                : null;
-        }
-        catch (Exception e) when (e is JsonException or InvalidOperationException or FormatException)
-        {
-            return null;
-        }
-    }
-
-    private static void Write(string path, string content)
+    // Writes under another name and renames. The temporary file does not outlive a failure.
+    private void Write(string path, string content)
     {
         var temp = path + ".tmp";
         var options = new FileStreamOptions { Mode = FileMode.Create, Access = FileAccess.Write };
@@ -415,12 +518,28 @@ public sealed class Store : IDisposable
             options.UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite;
         }
 
-        using (var stream = new FileStream(temp, options))
+        try
         {
-            stream.Write(System.Text.Encoding.UTF8.GetBytes(content));
-            stream.Flush(flushToDisk: true);
-        }
+            using (var stream = new FileStream(temp, options))
+            {
+                _writeBytes(stream, Encoding.UTF8.GetBytes(content));
+                stream.Flush(flushToDisk: true);
+            }
 
-        File.Move(temp, path, overwrite: true);
+            File.Move(temp, path, overwrite: true);
+        }
+        catch
+        {
+            try
+            {
+                File.Delete(temp);
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+            {
+                // Cleared away at the next start.
+            }
+
+            throw;
+        }
     }
 }

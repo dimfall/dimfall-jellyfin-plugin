@@ -8,12 +8,15 @@ public interface IApiKeys
     Task DeleteAsync(string key);
 }
 
+// How a button on the settings page went, in words for the admin.
 public sealed record Outcome(bool Ok, string Message);
 
+// Connects to a Dimfall and disconnects again, one at a time.
 public sealed class Pairing(Store store, DimfallClient client, Sync sync, PluginInfo info)
 {
     private readonly SemaphoreSlim _lock = new(1, 1);
 
+    // Makes an API key in Jellyfin, trades the code for our own key and stores it.
     public async Task<Outcome> ConnectAsync(
         string? address,
         string? code,
@@ -77,6 +80,7 @@ public sealed class Pairing(Store store, DimfallClient client, Sync sync, Plugin
                 sync.Reset();
                 return new Outcome(true, Messages.Connected(earlier == url ? null : earlier));
             }
+            // Also after a failure: a key that Dimfall did not keep must not stay in Jellyfin.
             finally
             {
                 if (!keep)
@@ -91,6 +95,7 @@ public sealed class Pairing(Store store, DimfallClient client, Sync sync, Plugin
         }
     }
 
+    // Tells Dimfall when it can be reached, then forgets the pairing and the queue either way.
     public async Task<Outcome> DisconnectAsync(CancellationToken token)
     {
         await _lock.WaitAsync(token).ConfigureAwait(false);
@@ -106,7 +111,9 @@ public sealed class Pairing(Store store, DimfallClient client, Sync sync, Plugin
 
             store.Update(s => new State { LastUrl = s.Url ?? s.LastUrl });
             store.Clear();
-            return new Outcome(true, told ? Messages.Disconnected : Messages.DisconnectedUntold);
+            var message = told ? Messages.Disconnected : Messages.DisconnectedUntold;
+            // The pairing is gone in memory, but a restart would read it back from disk.
+            return new Outcome(true, store.Failing ? $"{message} {Messages.NotSaved}" : message);
         }
         finally
         {
