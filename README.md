@@ -1,6 +1,6 @@
 # Dimfall for Jellyfin: the plugin
 
-**Coming. There is nothing to install yet.**
+**Coming. There is nothing to install yet.** To build it yourself, see [CONTRIBUTING.md](CONTRIBUTING.md).
 
 A plugin that lets [Jellyfin](https://jellyfin.org) and
 [Dimfall](https://github.com/dimfall/dimfall), the self-hosted film and series tracker, do more
