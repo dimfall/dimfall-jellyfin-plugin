@@ -42,7 +42,7 @@ $docker cp "$tree/." $jf:/config
 rm -rf "$tree"
 $docker start $jf >/dev/null
 
-# Three films and three episodes of 400 seconds.
+# Three films and three episodes of 400 seconds, and a film in two versions of 400 and 300.
 $docker exec $jf sh -c '
   /usr/lib/jellyfin-ffmpeg/ffmpeg -v error -f lavfi -i testsrc=s=320x180:r=2 -f lavfi -i sine=440 -t 400 \
     -c:v libvpx-vp9 -deadline realtime -cpu-used 8 -g 10 -b:v 60k -c:a libopus -b:a 16k /tmp/t.webm
@@ -50,6 +50,8 @@ $docker exec $jf sh -c '
   for m in Alpha Beta Gamma; do
     d="/media/movies/$m (2001) [tmdbid-$n]"; mkdir -p "$d"; cp /tmp/t.webm "$d/$m (2001) [tmdbid-$n].webm"; n=$((n+1))
   done
+  o="Omega (2001) [tmdbid-104]"; d="/media/movies/$o"; mkdir -p "$d"; cp /tmp/t.webm "$d/$o - 1080p.webm"
+  /usr/lib/jellyfin-ffmpeg/ffmpeg -v error -i /tmp/t.webm -t 300 -c copy "$d/$o - 720p.webm"
   d="/media/shows/Kappa (2002) [tmdbid-200]/Season 01"; mkdir -p "$d"
   for e in 1 2 3; do cp /tmp/t.webm "$d/Kappa S01E0$e.webm"; done'
 
@@ -57,7 +59,7 @@ drive() { $docker exec $fake node /e2e/driver.mjs "$1"; }
 
 status=0
 {
-  drive setup && drive pair && drive play && drive down &&
+  drive setup && drive pair && drive play && drive versions && drive down &&
     $docker restart $jf >/dev/null && drive back && drive revoke &&
     $docker exec $jf test ! -e /config/plugins/Jellyfin.Plugin.Dimfall &&
     echo "uninstalling removed the data folder"
@@ -70,7 +72,11 @@ $docker logs $jf 2>&1 | grep -i dimfall | cut -c1-200 | head -30 || true
 logs=$(mktemp -t dfplugin.XXXXXX)
 $docker logs $jf >"$logs" 2>&1
 $docker exec $jf sh -c 'cat /config/log/*.log' >>"$logs" 2>/dev/null || true
-if drive secrets | grep -F -f - "$logs" >/dev/null; then
+# The list comes first: an empty one would find nothing and pass.
+if ! secrets=$(drive secrets) || [ -z "$secrets" ]; then
+  echo "FAIL: no list of secrets to look for"
+  status=1
+elif printf '%s\n' "$secrets" | grep -F -f - "$logs" >/dev/null; then
   echo "FAIL: a secret is in Jellyfin's log"
   status=1
 else

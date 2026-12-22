@@ -60,13 +60,15 @@ const login = async (name, device) => {
 };
 
 // One app of one person, reporting positions in seconds.
-const app = (who) => {
+// With a source, the reports say which version of a film is playing.
+const app = (who, source) => {
   const report = (path, item, at, paused = false) =>
     call("POST", `/Sessions/${path}`, {
       token: who.token,
       device: who.device,
       body: {
         ItemId: item,
+        MediaSourceId: source,
         PositionTicks: at * 1e7,
         IsPaused: paused,
         PlaySessionId: `${who.device}-${item}`,
@@ -144,7 +146,7 @@ const phases = {
           { token: admin.token },
         );
         const playable = res.Items.filter((i) => i.Type !== "Series" && i.RunTimeTicks);
-        return playable.length === 6 && res.Items;
+        return playable.length === 7 && res.Items;
       },
       180,
     );
@@ -289,6 +291,41 @@ const phases = {
     assert.ok(!all.bodies.some((b) => b.includes(nobody)), "nothing about the unlinked");
     assert.deepEqual(all.errors, []);
     log("nothing about the unlinked: ok");
+  },
+
+  // A film in two versions: Jellyfin 12 copies "played" from one to the other while it plays.
+  async versions() {
+    const s = load();
+    const omega = s.films[3];
+    const film = await call("GET", `/Items/${omega}?userId=${s.alice.id}`, { token: s.admin.token });
+    assert.equal(film.MediaSources.length, 2, "one film, two versions");
+    const short = film.MediaSources.find((m) => m.RunTimeTicks < 350e7);
+    const ids = film.MediaSources.map((m) => m.Id);
+    const about = async (type) =>
+      (await fake()).events.filter((e) => ids.includes(e.itemId) && e.type === type);
+
+    const tv = app(s.alice, short.Id);
+    await tv.view(omega, 290);
+    await sleep(3);
+    await tv.view(omega, 290);
+    await until("two viewings", async () => (await about("session")).length === 2);
+    await sleep(3);
+    assert.equal((await about("marked")).length, 0, "Jellyfin's own copies are not marks");
+    for (const viewing of await about("session")) {
+      assert.equal(viewing.runtimeSeconds, 300, "the runtime of the version that played");
+      assert.equal(viewing.positionSeconds, 290);
+    }
+    log("two versions, watched twice: two viewings and no marks");
+
+    await sleep(12);
+    await mark(s, omega, s.alice.id, "DELETE");
+    await until("unmarked", async () => (await about("unmarked")).length > 0);
+    await mark(s, omega, s.alice.id);
+    await until("marked", async () => (await about("marked")).length > 0);
+    await sleep(3);
+    log(
+      `two versions, by hand: ${(await about("marked")).length} marked, ${(await about("unmarked")).length} unmarked`,
+    );
   },
 
   // Dimfall goes away. Jellyfin is restarted while something plays and events wait.
