@@ -131,8 +131,8 @@ public sealed class PairingTests : IDisposable
     [InlineData("http://100.100.1.1", false)]
     [InlineData("http://[::1]:8080", false)]
     [InlineData("http://[fd00::2]", false)]
-    [InlineData("http://nas:8080", false)]
-    [InlineData("http://nas.local", false)]
+    [InlineData("http://dimfall:8080", false)]
+    [InlineData("http://dimfall.local", false)]
     public void Plain_http_outside_a_private_network_is_warned_about(string url, bool warned) =>
         Assert.Equal(warned, Address.IsExposed(url));
 
