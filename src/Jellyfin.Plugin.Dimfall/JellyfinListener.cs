@@ -139,7 +139,8 @@ public sealed class JellyfinListener(
             e.MediaInfo?.RunTimeTicks ?? e.Item.RunTimeTicks,
             e.IsPaused,
             e.IsAutomated,
-            configuration.Configuration.MaxResumePct));
+            configuration.Configuration.MaxResumePct,
+            e.MediaSourceId is { Length: > 0 } source ? Wire.Id(source) : null));
         var recorded = finished is not null && recorder.Session(finished);
         if (recorded || kind == ReportKind.Start)
         {
@@ -150,35 +151,28 @@ public sealed class JellyfinListener(
     private void OnUserDataSaved(object? sender, UserDataSaveEventArgs e) => Safely(() =>
     {
         if (e.SaveReason == UserDataSaveReason.TogglePlayed && Describe(e.Item) is { } item
-            && !CopiedDuringPlayback(e.Item, e.UserId)
-            && recorder.Mark(Wire.Id(e.UserId), Wire.Id(e.Item.Id), item, e.UserData.Played))
+            && recorder.Mark(
+                Wire.Id(e.UserId),
+                Wire.Id(e.Item.Id),
+                item,
+                e.UserData.Played,
+                () => IsCopy(e.Item, e.UserId)))
         {
             sync.Wake();
         }
     });
 
-    // Jellyfin 12 copies "played" to the other versions of a film on every report of a playback,
-    // as if someone marked them by hand. So while this person plays any version of it, or just
-    // stopped, a mark on one of them is that copy and not theirs.
-    private bool CopiedDuringPlayback(BaseItem item, Guid userId)
-    {
-        if (item is not Video video)
-        {
-            return false;
-        }
-
-        var versions = video.GetMediaSources(false).Select(s => Wire.Id(s.Id)).ToHashSet();
-        if (versions.Count < 2)
-        {
-            return false;
-        }
-
-        // Jellyfin's own sessions too: it can copy before we have seen the playback ourselves.
-        return tracker.IsPlaying(Wire.Id(userId), versions)
-            || sessions.Sessions.Any(s => s.NowPlayingItem is { } playing
-                && versions.Contains(Wire.Id(playing.Id))
-                && (s.UserId == userId || s.AdditionalUsers.Any(u => u.UserId == userId)));
-    }
+    // Asks the tracker whether this mark is a copy from a playback to another version of a film.
+    // Jellyfin's own sessions go along: it can copy before we have seen the playback ourselves.
+    private bool IsCopy(BaseItem item, Guid userId) => item is Video video && tracker.IsCopy(
+        Wire.Id(userId),
+        Wire.Id(item.Id),
+        [.. sessions.Sessions
+            .Where(s => s.NowPlayingItem is not null && (s.UserId == userId || s.AdditionalUsers.Any(u => u.UserId == userId)))
+            .Select(s => new Playback(
+                Wire.Id(s.NowPlayingItem.Id),
+                s.PlayState?.MediaSourceId is { Length: > 0 } source ? Wire.Id(source) : null))],
+        () => video.GetMediaSources(false).Select(s => Wire.Id(s.Id)).ToHashSet());
 
     // Our trouble must not reach Jellyfin's playback.
     private void Safely(Action action)

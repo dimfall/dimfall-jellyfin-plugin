@@ -317,15 +317,38 @@ const phases = {
     }
     log("two versions, watched twice: two viewings and no marks");
 
-    await sleep(12);
+    // By hand, right after a stop that did not finish the film.
     await mark(s, omega, s.alice.id, "DELETE");
-    await until("unmarked", async () => (await about("unmarked")).length > 0);
-    await mark(s, omega, s.alice.id);
-    await until("marked", async () => (await about("marked")).length > 0);
     await sleep(3);
-    log(
-      `two versions, by hand: ${(await about("marked")).length} marked, ${(await about("unmarked")).length} unmarked`,
-    );
+    for (const [item, app_] of [
+      [omega, tv],
+      [s.films[1], app(s.alice)],
+    ]) {
+      await mark(s, item, s.alice.id, "DELETE");
+      await sleep(3);
+      const before = (await fake()).events.filter((e) => e.type === "marked").length;
+      await app_.view(item, 100);
+      await mark(s, item, s.alice.id);
+      await until(
+        "a mark right after a stop",
+        async () => (await fake()).events.filter((e) => e.type === "marked").length > before,
+      );
+    }
+    log("by hand right after an unfinished stop: marked");
+    await sleep(3);
+
+    // What one mark by hand on the two-version film sends.
+    const counts = async () => [(await about("marked")).length, (await about("unmarked")).length];
+    const [marked, unmarked] = await counts();
+    await mark(s, omega, s.alice.id, "DELETE");
+    await mark(s, omega, s.alice.id);
+    await until("both", async () => {
+      const [m, u] = await counts();
+      return m > marked && u > unmarked;
+    });
+    await sleep(3);
+    const [m, u] = await counts();
+    log(`two versions, by hand: ${m - marked} marked, ${u - unmarked} unmarked`);
   },
 
   // Dimfall goes away. Jellyfin is restarted while something plays and events wait.

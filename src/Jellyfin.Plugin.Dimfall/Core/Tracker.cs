@@ -20,7 +20,12 @@ public sealed record Report(
     long? RuntimeTicks,
     bool Paused,
     bool Automated,
-    int PlayedPercentage);
+    int PlayedPercentage,
+    // The version of the item that is playing, when the player says.
+    string? SourceId = null);
+
+// Something a person is playing, and which version of it.
+public sealed record Playback(string ItemId, string? SourceId);
 
 // A playback that is over, with everyone who was in it. PositionSeconds is the last one the player
 // reported itself, and PlayedSeconds the time really played.
@@ -51,11 +56,7 @@ public sealed class Tracker(TimeProvider clock)
     // Jellyfin announces a start on another thread, so it can arrive after the first progress.
     public static readonly TimeSpan LateStart = TimeSpan.FromSeconds(10);
 
-    // How long a session still counts as open after its stop, for what Jellyfin does around it.
-    public static readonly TimeSpan JustStopped = TimeSpan.FromSeconds(10);
-
     private readonly Dictionary<(string Session, string Item), Open> _open = [];
-    private readonly List<(string Item, HashSet<string> Users, DateTimeOffset At)> _stopped = [];
     private readonly object _lock = new();
 
     // Takes one report and returns a session when this report ended one. Three cases:
@@ -96,8 +97,6 @@ public sealed class Tracker(TimeProvider clock)
                 }
 
                 open.Users.UnionWith(report.Users);
-                _stopped.RemoveAll(s => now - s.At > JustStopped);
-                _stopped.Add((open.ItemId, open.Users, now));
                 return Close(open, now);
             }
 
@@ -122,20 +121,39 @@ public sealed class Tracker(TimeProvider clock)
             }
 
             open.Users.UnionWith(report.Users);
+            open.SourceId = report.SourceId ?? open.SourceId;
             open.PlayerReported(now, report.PositionTicks, report.Paused);
             return lost;
         }
     }
 
-    // Whether this person is playing one of these items, or stopped just now.
-    public bool IsPlaying(string userId, IReadOnlyCollection<string> itemIds)
+    // Whether a mark "played" on this item is Jellyfin's own doing. Jellyfin 12 copies it to the
+    // other versions of a film while one of them plays, never to the one that plays. It copies on a
+    // stop before it announces the stop, so the session is still open here. elsewhere is what
+    // Jellyfin's sessions say this person plays; versions is only asked when something plays.
+    public bool IsCopy(string userId, string itemId, IReadOnlyList<Playback> elsewhere, Func<IReadOnlyCollection<string>> versions)
     {
-        var now = clock.GetUtcNow();
+        List<Playback> playing;
         lock (_lock)
         {
-            return _open.Values.Any(o => itemIds.Contains(o.ItemId) && o.Users.Contains(userId))
-                || _stopped.Any(s => now - s.At <= JustStopped && itemIds.Contains(s.Item) && s.Users.Contains(userId));
+            playing =
+            [
+                .. _open.Values.Where(o => o.Users.Contains(userId)).Select(o => new Playback(o.ItemId, o.SourceId)),
+                .. elsewhere,
+            ];
         }
+
+        if (playing.Count == 0)
+        {
+            return false;
+        }
+
+        var all = versions();
+        var through = playing
+            .Where(p => all.Contains(p.ItemId) || (p.SourceId is not null && all.Contains(p.SourceId)))
+            .Select(p => p.SourceId is not null && all.Contains(p.SourceId) ? p.SourceId : p.ItemId)
+            .ToList();
+        return all.Count > 1 && through.Count > 0 && !through.Contains(itemId);
     }
 
     // Ends what has been silent for too long.
@@ -198,6 +216,8 @@ public sealed class Tracker(TimeProvider clock)
         public long? RuntimeTicks { get; } = report.RuntimeTicks;
 
         public int PlayedPercentage { get; } = report.PlayedPercentage;
+
+        public string? SourceId { get; set; }
 
         public DateTimeOffset StartedAt { get; } = now;
 

@@ -33,10 +33,11 @@ public sealed class Recorder(Store store, TimeProvider clock)
         return added;
     }
 
-    // One event for a mark by hand. False when that person is not linked.
-    public bool Mark(string userId, string itemId, ItemInfo item, bool played)
+    // One event for a mark by hand. False when that person is not linked, or when the mark is a copy
+    // Jellyfin made itself. Only "played" is ever copied during a playback, so an unmark always counts.
+    public bool Mark(string userId, string itemId, ItemInfo item, bool played, Func<bool>? isCopy = null)
     {
-        if (!Linked([userId]).Any())
+        if (!Linked([userId]).Any() || (played && isCopy?.Invoke() == true))
         {
             return false;
         }
