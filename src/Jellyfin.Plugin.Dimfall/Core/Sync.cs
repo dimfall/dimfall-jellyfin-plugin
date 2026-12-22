@@ -48,7 +48,12 @@ public sealed class Sync(Store store, DimfallClient client, Tracker tracker, Plu
     // Something new: an event to send, or (status) a playback that started.
     public void Wake(bool status = false)
     {
-        _statusWanted |= status;
+        // Only ever set here: writing false could undo what another thread just asked.
+        if (status)
+        {
+            _statusWanted = true;
+        }
+
         try
         {
             _signal.Release();
