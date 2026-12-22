@@ -12,6 +12,8 @@ using Microsoft.Extensions.Logging;
 namespace Jellyfin.Plugin.Dimfall;
 
 // Passes Jellyfin's events on to the logic, and runs the sending in the background.
+// Jellyfin raises progress on the thread of the request that reported it, start and stop on a
+// thread of their own, and saved user data on whatever thread saved it. All must return quickly.
 public sealed class JellyfinListener(
     ISessionManager sessions,
     IUserDataManager userData,
@@ -25,6 +27,7 @@ public sealed class JellyfinListener(
     // How often to look for sessions that never got a stop.
     private static readonly TimeSpan SweepEvery = TimeSpan.FromMinutes(1);
 
+    // Listens before the loop starts, so nothing played meanwhile is missed.
     public override Task StartAsync(CancellationToken cancellationToken)
     {
         // A newer plugin may have been installed since; the next status call decides.
@@ -36,6 +39,7 @@ public sealed class JellyfinListener(
         return base.StartAsync(cancellationToken);
     }
 
+    // Stops listening first, so that nothing is added after the last sessions are written.
     public override async Task StopAsync(CancellationToken cancellationToken)
     {
         sessions.PlaybackStart -= OnStart;
@@ -55,6 +59,7 @@ public sealed class JellyfinListener(
         });
     }
 
+    // Ends abandoned sessions and sends the queue, then sleeps until there is something new.
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
         await Task.Yield();
@@ -92,7 +97,7 @@ public sealed class JellyfinListener(
         item?.GetProviderId(MetadataProvider.Imdb),
         item?.GetProviderId(MetadataProvider.Tvdb));
 
-    // Films and episodes only.
+    // What Dimfall needs to know of a film or an episode; null for everything else.
     private static ItemInfo? Describe(BaseItem? item) => item switch
     {
         Movie movie => new ItemInfo("movie", movie.Name, null, null, null, movie.ProductionYear, Providers(movie), null),
@@ -117,7 +122,7 @@ public sealed class JellyfinListener(
     private void OnPlayback(ReportKind kind, PlaybackProgressEventArgs e) => Safely(() =>
     {
         var sessionId = e.Session?.Id ?? e.DeviceId;
-        if (store.State.Key is null || sessionId is null || Describe(e.Item) is not { } item)
+        if (store.State.Key is null || sessionId is null || e.Item is not (Movie or Episode))
         {
             return;
         }
@@ -125,11 +130,13 @@ public sealed class JellyfinListener(
         var finished = tracker.Apply(new Report(
             kind,
             sessionId,
-            Wire.Id(e.Item!.Id),
-            item,
+            Wire.Id(e.Item.Id),
+            // Jellyfin guesses a position every second; those need no description.
+            e.IsAutomated ? null : Describe(e.Item),
             [.. e.Users.Select(u => Wire.Id(u.Id))],
             e.PlaybackPositionTicks,
-            e.Item.RunTimeTicks,
+            // MediaInfo has the runtime of the version that is played.
+            e.MediaInfo?.RunTimeTicks ?? e.Item.RunTimeTicks,
             e.IsPaused,
             e.IsAutomated,
             configuration.Configuration.MaxResumePct));
@@ -143,11 +150,35 @@ public sealed class JellyfinListener(
     private void OnUserDataSaved(object? sender, UserDataSaveEventArgs e) => Safely(() =>
     {
         if (e.SaveReason == UserDataSaveReason.TogglePlayed && Describe(e.Item) is { } item
+            && !CopiedDuringPlayback(e.Item, e.UserId)
             && recorder.Mark(Wire.Id(e.UserId), Wire.Id(e.Item.Id), item, e.UserData.Played))
         {
             sync.Wake();
         }
     });
+
+    // Jellyfin 12 copies "played" to the other versions of a film on every report of a playback,
+    // as if someone marked them by hand. So while this person plays any version of it, or just
+    // stopped, a mark on one of them is that copy and not theirs.
+    private bool CopiedDuringPlayback(BaseItem item, Guid userId)
+    {
+        if (item is not Video video)
+        {
+            return false;
+        }
+
+        var versions = video.GetMediaSources(false).Select(s => Wire.Id(s.Id)).ToHashSet();
+        if (versions.Count < 2)
+        {
+            return false;
+        }
+
+        // Jellyfin's own sessions too: it can copy before we have seen the playback ourselves.
+        return tracker.IsPlaying(Wire.Id(userId), versions)
+            || sessions.Sessions.Any(s => s.NowPlayingItem is { } playing
+                && versions.Contains(Wire.Id(playing.Id))
+                && (s.UserId == userId || s.AdditionalUsers.Any(u => u.UserId == userId)));
+    }
 
     // Our trouble must not reach Jellyfin's playback.
     private void Safely(Action action)

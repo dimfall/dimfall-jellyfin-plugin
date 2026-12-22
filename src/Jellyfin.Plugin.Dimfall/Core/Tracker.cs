@@ -1,5 +1,6 @@
 namespace Jellyfin.Plugin.Dimfall.Core;
 
+// The three things a player reports.
 public enum ReportKind
 {
     Start,
@@ -7,12 +8,13 @@ public enum ReportKind
     Stop,
 }
 
-// One playback report as Jellyfin passes it on.
+// One playback report as Jellyfin passes it on. Item is null on the positions Jellyfin guesses
+// itself (Automated), where only the position counts.
 public sealed record Report(
     ReportKind Kind,
     string SessionId,
     string ItemId,
-    ItemInfo Item,
+    ItemInfo? Item,
     IReadOnlyList<string> Users,
     long? PositionTicks,
     long? RuntimeTicks,
@@ -20,6 +22,8 @@ public sealed record Report(
     bool Automated,
     int PlayedPercentage);
 
+// A playback that is over, with everyone who was in it. PositionSeconds is the last one the player
+// reported itself, and PlayedSeconds the time really played.
 public sealed record Finished(
     string SessionId,
     string ItemId,
@@ -44,10 +48,19 @@ public sealed class Tracker(TimeProvider clock)
 
     public static readonly TimeSpan Longest = TimeSpan.FromHours(24);
 
+    // Jellyfin announces a start on another thread, so it can arrive after the first progress.
+    public static readonly TimeSpan LateStart = TimeSpan.FromSeconds(10);
+
+    // How long a session still counts as open after its stop, for what Jellyfin does around it.
+    public static readonly TimeSpan JustStopped = TimeSpan.FromSeconds(10);
+
     private readonly Dictionary<(string Session, string Item), Open> _open = [];
+    private readonly List<(string Item, HashSet<string> Users, DateTimeOffset At)> _stopped = [];
     private readonly object _lock = new();
 
-    // Returns the session that this report ended, if it did.
+    // Takes one report and returns a session when this report ended one. Three cases:
+    // a position Jellyfin guessed is only remembered; a stop ends the session; a start or progress
+    // opens or continues it, and a second start ends the session whose stop got lost.
     public Finished? Apply(Report report)
     {
         var now = clock.GetUtcNow();
@@ -73,21 +86,32 @@ public sealed class Tracker(TimeProvider clock)
                 }
 
                 _open.Remove(key);
+                // A stop that repeats Jellyfin's last guess to the tick is Jellyfin closing the
+                // session, not the player telling where it was.
                 var fromPlayer = now - open.LastAt <= IdleStop
                     && !(report.PositionTicks is not null && report.PositionTicks == open.GuessTicks);
                 if (fromPlayer)
                 {
-                    open.Real(now, report.PositionTicks, report.Paused);
+                    open.PlayerReported(now, report.PositionTicks, report.Paused);
                 }
 
                 open.Users.UnionWith(report.Users);
+                _stopped.RemoveAll(s => now - s.At > JustStopped);
+                _stopped.Add((open.ItemId, open.Users, now));
                 return Close(open, now);
             }
 
-            // A new start on an entry that is still open means its stop got lost.
             Finished? lost = null;
             if (report.Kind == ReportKind.Start && open is not null)
             {
+                if (!open.Started && now - open.StartedAt <= LateStart)
+                {
+                    // This session's own start: its position is older than what we have.
+                    open.Started = true;
+                    open.Users.UnionWith(report.Users);
+                    return null;
+                }
+
                 lost = Close(open, open.LastAt);
                 open = null;
             }
@@ -98,8 +122,19 @@ public sealed class Tracker(TimeProvider clock)
             }
 
             open.Users.UnionWith(report.Users);
-            open.Real(now, report.PositionTicks, report.Paused);
+            open.PlayerReported(now, report.PositionTicks, report.Paused);
             return lost;
+        }
+    }
+
+    // Whether this person is playing one of these items, or stopped just now.
+    public bool IsPlaying(string userId, IReadOnlyCollection<string> itemIds)
+    {
+        var now = clock.GetUtcNow();
+        lock (_lock)
+        {
+            return _open.Values.Any(o => itemIds.Contains(o.ItemId) && o.Users.Contains(userId))
+                || _stopped.Any(s => now - s.At <= JustStopped && itemIds.Contains(s.Item) && s.Users.Contains(userId));
         }
     }
 
@@ -117,6 +152,7 @@ public sealed class Tracker(TimeProvider clock)
         }
     }
 
+    // Ends the sessions that match, each at the player's last report.
     private List<Finished> End(Func<Open, bool> which)
     {
         lock (_lock)
@@ -127,6 +163,7 @@ public sealed class Tracker(TimeProvider clock)
         }
     }
 
+    // What is left of a session once it is over, never longer than a day.
     private static Finished Close(Open open, DateTimeOffset end)
     {
         var start = end - open.StartedAt > Longest ? end - Longest : open.StartedAt;
@@ -146,19 +183,25 @@ public sealed class Tracker(TimeProvider clock)
 
     private static long? Seconds(long? ticks) => ticks / TimeSpan.TicksPerSecond;
 
+    // A session that is going on.
     private sealed class Open(Report report, DateTimeOffset now)
     {
+        // Starts as paused so that no time counts before the first report.
+        private bool _paused = true;
+
         public string SessionId { get; } = report.SessionId;
 
         public string ItemId { get; } = report.ItemId;
 
-        public ItemInfo Item { get; } = report.Item;
+        public ItemInfo Item { get; } = report.Item!;
 
         public long? RuntimeTicks { get; } = report.RuntimeTicks;
 
         public int PlayedPercentage { get; } = report.PlayedPercentage;
 
         public DateTimeOffset StartedAt { get; } = now;
+
+        public bool Started { get; set; } = report.Kind == ReportKind.Start;
 
         public HashSet<string> Users { get; } = [];
 
@@ -171,12 +214,10 @@ public sealed class Tracker(TimeProvider clock)
 
         public TimeSpan Played { get; private set; }
 
-        private bool _paused = true;
-
-        public void Real(DateTimeOffset at, long? positionTicks, bool paused)
+        // Takes a position the player sent. Time counts while not paused, and never more than the
+        // position moved: a jump ahead adds only the time that passed, a jump back adds nothing.
+        public void PlayerReported(DateTimeOffset at, long? positionTicks, bool paused)
         {
-            // Time counts while not paused, and never more than the position moved: a jump ahead
-            // adds nothing beyond the time that passed, a jump back or a stall adds nothing.
             if (!_paused)
             {
                 var passed = at - LastAt;
