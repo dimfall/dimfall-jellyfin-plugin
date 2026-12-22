@@ -21,6 +21,12 @@ public sealed class Pairing(Store store, DimfallClient client, Sync sync, Plugin
         IApiKeys apiKeys,
         CancellationToken token)
     {
+        if (store.Unusable)
+        {
+            // The key would be lost at the next restart, and the code with it.
+            return new Outcome(false, Messages.NoFolder(store.Folder));
+        }
+
         if (Address.Normalize(address) is not { } url)
         {
             return new Outcome(false, Messages.BadAddress);
@@ -50,6 +56,7 @@ public sealed class Pairing(Store store, DimfallClient client, Sync sync, Plugin
                     return new Outcome(false, Messages.Pairing(answer.Status, answer.Code, answer.RetryAfter));
                 }
 
+                var earlier = store.State.Url ?? store.State.LastUrl;
                 // Events made for one Dimfall are not for another.
                 if (store.State.Url != url)
                 {
@@ -68,7 +75,7 @@ public sealed class Pairing(Store store, DimfallClient client, Sync sync, Plugin
                 });
                 keep = paired.KeepApiKey;
                 sync.Reset();
-                return new Outcome(true, "Connected.");
+                return new Outcome(true, Messages.Connected(earlier == url ? null : earlier));
             }
             finally
             {
@@ -97,7 +104,7 @@ public sealed class Pairing(Store store, DimfallClient client, Sync sync, Plugin
                 told = answer.Ok || answer.Status == 401;
             }
 
-            store.Update(_ => new State());
+            store.Update(s => new State { LastUrl = s.Url ?? s.LastUrl });
             store.Clear();
             return new Outcome(true, told ? Messages.Disconnected : Messages.DisconnectedUntold);
         }

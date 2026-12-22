@@ -5,11 +5,16 @@ namespace Jellyfin.Plugin.Dimfall.Core;
 // What the settings page shows. Holds no secret.
 public sealed record StatusView(bool Paired, string? Url, string Line, IReadOnlyList<string> Warnings)
 {
-    public static StatusView Of(State state, int waiting)
+    public static StatusView Of(Store store) =>
+        store.Unusable
+            ? new StatusView(false, null, Messages.NoFolder(store.Folder), [])
+            : Of(store.State, store.Count, store.Failing ? Messages.FolderTrouble(store.Folder) : null);
+
+    public static StatusView Of(State state, int waiting, string? trouble = null)
     {
         if (state.Key is null)
         {
-            return new StatusView(false, null, "Not connected.", []);
+            return new StatusView(false, null, "Not connected.", trouble is null ? [] : [trouble]);
         }
 
         var name = state.Name ?? "Dimfall";
@@ -23,7 +28,7 @@ public sealed record StatusView(bool Paired, string? Url, string Line, IReadOnly
             : "none yet";
         line += $" Last event sent: {last}. Waiting: {waiting.ToString(CultureInfo.InvariantCulture)}.";
 
-        List<string> warnings = [];
+        List<string> warnings = trouble is null ? [] : [trouble];
         if (Math.Abs(state.ClockSkewSeconds) > 300)
         {
             var minutes = ((int)Math.Round(Math.Abs(state.ClockSkewSeconds) / 60)).ToString(CultureInfo.InvariantCulture);

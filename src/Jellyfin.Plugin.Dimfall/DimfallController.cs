@@ -21,7 +21,7 @@ public class DimfallController(
     IServerApplicationHost server) : ControllerBase
 {
     [HttpGet("Status")]
-    public ContentResult Status() => Json(StatusView.Of(store.State, store.Count));
+    public ContentResult Status() => Json(StatusView.Of(store));
 
     [HttpGet("Address")]
     public ContentResult CheckAddress([FromQuery] string? url) =>

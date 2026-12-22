@@ -351,6 +351,12 @@ const phases = {
     assert.equal((await fake()).bodies.length, quiet, "silent after disconnecting");
     assert.deepEqual((await fake()).errors, []);
     log("disconnect: ok");
+
+    const [plugin] = (await call("GET", "/Plugins", { token: s.admin.token })).filter(
+      (p) => p.Name === "Dimfall",
+    );
+    await call("DELETE", `/Plugins/${plugin.Id}/${plugin.Version}`, { token: s.admin.token });
+    log("uninstalled");
   },
 
   // Every secret that was in play, for run.sh to look for in Jellyfin's logs.

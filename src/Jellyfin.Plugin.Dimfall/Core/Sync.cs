@@ -14,6 +14,9 @@ public sealed class Sync(Store store, DimfallClient client, Tracker tracker, Plu
     public static readonly TimeSpan FirstPause = TimeSpan.FromSeconds(5);
     public static readonly TimeSpan LongestPause = TimeSpan.FromMinutes(5);
 
+    // However long Dimfall asks us to wait, we look again after an hour.
+    public static readonly TimeSpan LongestRetryAfter = TimeSpan.FromHours(1);
+
     private readonly SemaphoreSlim _signal = new(0, 1);
     private DateTimeOffset _lastStatus = DateTimeOffset.MinValue;
     private DateTimeOffset _notBefore = DateTimeOffset.MinValue;
@@ -26,7 +29,8 @@ public sealed class Sync(Store store, DimfallClient client, Tracker tracker, Plu
         var pause = TimeSpan.FromSeconds(Math.Min(
             LongestPause.TotalSeconds,
             FirstPause.TotalSeconds * Math.Pow(2, Math.Min(failures, 16) - 1)));
-        return retryAfter > pause ? retryAfter.Value : pause;
+        var asked = retryAfter > LongestRetryAfter ? LongestRetryAfter : retryAfter;
+        return asked > pause ? asked.Value : pause;
     }
 
     // Something new: an event to send, or (status) a playback that started.

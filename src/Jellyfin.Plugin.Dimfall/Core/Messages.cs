@@ -12,6 +12,16 @@ public static class Messages
     public const string Disconnected = "Disconnected. Dimfall may still read this server with the API key named Dimfall; to stop that, remove the server in Dimfall and delete the key under Dashboard, API Keys.";
     public const string DisconnectedUntold = "Disconnected here, but Dimfall could not be told. Disconnect the plugin in Dimfall too: Manage, Media servers.";
 
+    public static string Connected(string? earlier) => earlier is null
+        ? "Connected."
+        : $"Connected. The earlier Dimfall at {earlier} can still read Jellyfin with its API key until you delete that key under Dashboard, API Keys.";
+
+    public static string NoFolder(string folder) =>
+        $"The plugin cannot use its data folder {folder}, so nothing is kept. Give Jellyfin read and write access to it and restart Jellyfin.";
+
+    public static string FolderTrouble(string folder) =>
+        $"The plugin could not write to its data folder {folder}. What waits may be lost when Jellyfin restarts.";
+
     public static string Pairing(int status, string? code, TimeSpan? retryAfter) => (status, code) switch
     {
         (_, "pairing_code_invalid") => "The code is wrong, used or expired. Ask Dimfall for a new one: Manage, Media servers.",
@@ -19,6 +29,7 @@ public static class Messages
         (_, "server_mismatch") => "Another Jellyfin server answered at the Jellyfin address. Correct that address, then try the same code again.",
         (_, "server_key_refused") => "Jellyfin refused Dimfall at that address. Check the Jellyfin address and any proxy in between, then try the same code again.",
         (_, "server_url_blocked") => "Dimfall is not allowed to call that Jellyfin address. Use another address, or allow it in Dimfall's settings for outgoing requests, then try the same code again.",
+        (_, "server_moved") => "Dimfall knows this Jellyfin server at another address, and that address did not answer or refused the check. Use the address Dimfall already has, or correct it in Dimfall first, then try the same code again.",
         (_, "invalid_request") => "Dimfall did not understand the request. Update both Dimfall and this plugin.",
         (429, _) => "Too many attempts. " + (retryAfter is { } wait
             ? $"Wait {Math.Max(1, (int)Math.Ceiling(wait.TotalMinutes)).ToString(CultureInfo.InvariantCulture)} minute(s), then try again."

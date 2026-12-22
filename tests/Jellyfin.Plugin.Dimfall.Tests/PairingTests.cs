@@ -35,6 +35,7 @@ public sealed class PairingTests : IDisposable
     [InlineData(422, "server_mismatch", "Another Jellyfin server")]
     [InlineData(422, "server_key_refused", "refused Dimfall")]
     [InlineData(422, "server_url_blocked", "not allowed to call")]
+    [InlineData(422, "server_moved", "at another address")]
     [InlineData(429, "rate_limited", "Wait 2 minute(s)")]
     [InlineData(404, "not_found", "Public instances")]
     [InlineData(500, "x", "has a problem")]
@@ -69,6 +70,16 @@ public sealed class PairingTests : IDisposable
     {
         Assert.False((await _rig.Connect(address)).Ok);
         Assert.Empty(_rig.Dimfall.Calls);
+    }
+
+    [Fact]
+    public async Task Pairing_with_another_Dimfall_says_the_earlier_key_still_works()
+    {
+        Assert.Equal("Connected.", (await _rig.Connect()).Message);
+        Assert.Equal("Connected.", (await _rig.Connect()).Message);
+        Assert.Contains($"earlier Dimfall at {Rig.Url} can still read", (await _rig.Connect("https://other.example")).Message);
+        await _rig.Pairing.DisconnectAsync(CancellationToken.None);
+        Assert.Contains("earlier Dimfall at https://other.example", (await _rig.Connect()).Message);
     }
 
     [Fact]

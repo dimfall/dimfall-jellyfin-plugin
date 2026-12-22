@@ -196,6 +196,19 @@ public sealed class SyncTests : IDisposable
     }
 
     [Fact]
+    public async Task Retry_After_of_a_day_is_cut_to_an_hour()
+    {
+        await Answering((_, _) => FakeDimfall.Problem(429, "rate_limited", 86_400));
+        Assert.Equal(3600, Sync.Pause(1, TimeSpan.FromDays(1)).TotalSeconds);
+        await _rig.Run();
+        var calls = _rig.Dimfall.Calls.Count;
+        _rig.Dimfall.Override = null;
+        _rig.Clock.Pass(3600);
+        await _rig.Run();
+        Assert.True(_rig.Dimfall.Calls.Count > calls);
+    }
+
+    [Fact]
     public async Task Retry_After_is_honoured()
     {
         await Answering((_, _) => FakeDimfall.Problem(429, "rate_limited", 120));

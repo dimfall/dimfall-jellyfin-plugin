@@ -121,6 +121,8 @@ public sealed class Rig : IDisposable
     {
         var info = new PluginInfo("0.1.0", () => "10.11.11");
         var client = new DimfallClient(Dimfall, Clock);
+        // As a normal stop does: what waits is written first.
+        Store?.Dispose();
         Store = new Store(Folder, Clock);
         Tracker = new Tracker(Clock);
         Recorder = new Recorder(Store, Clock);
@@ -159,5 +161,9 @@ public sealed class Rig : IDisposable
             automated,
             90));
 
-    public void Dispose() => Directory.Delete(Folder, true);
+    public void Dispose()
+    {
+        Store.Dispose();
+        Directory.Delete(Folder, true);
+    }
 }

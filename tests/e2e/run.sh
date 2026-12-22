@@ -58,7 +58,9 @@ drive() { $docker exec $fake node /e2e/driver.mjs "$1"; }
 status=0
 {
   drive setup && drive pair && drive play && drive down &&
-    $docker restart $jf >/dev/null && drive back && drive revoke
+    $docker restart $jf >/dev/null && drive back && drive revoke &&
+    $docker exec $jf test ! -e /config/plugins/Jellyfin.Plugin.Dimfall &&
+    echo "uninstalling removed the data folder"
 } || status=$?
 
 echo "--- Jellyfin on the plugin"

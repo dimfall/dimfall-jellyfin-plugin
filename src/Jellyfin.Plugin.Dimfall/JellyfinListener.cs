@@ -28,7 +28,7 @@ public sealed class JellyfinListener(
     public override Task StartAsync(CancellationToken cancellationToken)
     {
         // A newer plugin may have been installed since; the next status call decides.
-        store.Update(s => s with { TooOld = false });
+        Safely(() => store.Update(s => s with { TooOld = false }));
         sessions.PlaybackStart += OnStart;
         sessions.PlaybackProgress += OnProgress;
         sessions.PlaybackStopped += OnStopped;
@@ -50,6 +50,8 @@ public sealed class JellyfinListener(
             {
                 recorder.Session(finished);
             }
+
+            store.Flush();
         });
     }
 
