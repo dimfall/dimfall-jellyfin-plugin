@@ -1,0 +1,122 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <meta charset="utf-8">
+    <title>Dimfall</title>
+</head>
+<body>
+<div id="dimfallPage" data-role="page" class="page type-interior pluginConfigurationPage" data-require="emby-input,emby-button">
+    <div data-role="content">
+        <div class="content-primary">
+            <div class="sectionTitleContainer flex align-items-center">
+                <h2 class="sectionTitle">Dimfall</h2>
+            </div>
+            <p>Sends what linked people watch to your Dimfall. In Dimfall, open Manage, Media servers, and ask for a code.</p>
+
+            <p id="dimfallStatus" role="status"></p>
+            <div id="dimfallWarnings"></div>
+
+            <form id="dimfallForm">
+                <div class="inputContainer">
+                    <input is="emby-input" type="url" id="dimfallUrl" label="Dimfall address" autocomplete="off" required />
+                    <div class="fieldDescription">For example https://dimfall.example.com</div>
+                    <div class="fieldDescription" id="dimfallUrlWarning" style="color:#ffb74d"></div>
+                </div>
+                <div class="inputContainer">
+                    <input is="emby-input" type="text" id="dimfallCode" label="Code" autocomplete="off" spellcheck="false" required />
+                    <div class="fieldDescription">Works once, for ten minutes.</div>
+                </div>
+                <div class="inputContainer">
+                    <input is="emby-input" type="url" id="dimfallServerUrl" label="Jellyfin address, as Dimfall reaches it" autocomplete="off" required />
+                    <div class="fieldDescription">Change this if Dimfall cannot use the address your browser uses.</div>
+                </div>
+                <p id="dimfallResult" role="alert"></p>
+                <button is="emby-button" type="submit" class="raised button-submit block" id="dimfallConnect"><span>Connect</span></button>
+                <button is="emby-button" type="button" class="raised block hide" id="dimfallDisconnect"><span>Disconnect</span></button>
+            </form>
+        </div>
+    </div>
+
+    <script type="text/javascript">
+    (function () {
+        var page = document.querySelector('#dimfallPage');
+        var find = function (id) { return page.querySelector('#' + id); };
+        var timer;
+
+        function call(method, path, body) {
+            var options = { type: method, url: ApiClient.getUrl('Dimfall/' + path), dataType: 'json' };
+            if (body) {
+                options.data = JSON.stringify(body);
+                options.contentType = 'application/json';
+            }
+            return ApiClient.ajax(options);
+        }
+
+        // Text only: the name and messages come from outside.
+        function refresh() {
+            return call('GET', 'Status').then(function (status) {
+                find('dimfallStatus').textContent = status.line;
+                find('dimfallWarnings').replaceChildren.apply(find('dimfallWarnings'), status.warnings.map(function (text) {
+                    var p = document.createElement('p');
+                    p.style.color = '#ffb74d';
+                    p.textContent = text;
+                    return p;
+                }));
+                find('dimfallDisconnect').classList.toggle('hide', !status.paired);
+                if (status.url && !find('dimfallUrl').value) {
+                    find('dimfallUrl').value = status.url;
+                }
+            });
+        }
+
+        function run(button, work) {
+            button.disabled = true;
+            find('dimfallResult').textContent = '';
+            work().then(function (outcome) {
+                find('dimfallResult').textContent = outcome.message;
+                if (outcome.ok) {
+                    find('dimfallCode').value = '';
+                }
+            }, function () {
+                find('dimfallResult').textContent = 'Jellyfin could not do this. Look in Jellyfin\'s log.';
+            }).then(function () {
+                button.disabled = false;
+                return refresh();
+            });
+        }
+
+        page.addEventListener('pageshow', function () {
+            if (!find('dimfallServerUrl').value) {
+                find('dimfallServerUrl').value = ApiClient.serverAddress();
+            }
+            refresh();
+            clearInterval(timer);
+            timer = setInterval(refresh, 5000);
+        });
+        page.addEventListener('pagehide', function () { clearInterval(timer); });
+
+        find('dimfallUrl').addEventListener('change', function () {
+            call('GET', 'Address?url=' + encodeURIComponent(this.value)).then(function (answer) {
+                find('dimfallUrlWarning').textContent = answer.warning || '';
+            });
+        });
+
+        find('dimfallForm').addEventListener('submit', function (event) {
+            event.preventDefault();
+            run(find('dimfallConnect'), function () {
+                return call('POST', 'Connect', {
+                    url: find('dimfallUrl').value,
+                    code: find('dimfallCode').value,
+                    serverUrl: find('dimfallServerUrl').value
+                });
+            });
+        });
+
+        find('dimfallDisconnect').addEventListener('click', function () {
+            run(this, function () { return call('POST', 'Disconnect'); });
+        });
+    })();
+    </script>
+</div>
+</body>
+</html>
