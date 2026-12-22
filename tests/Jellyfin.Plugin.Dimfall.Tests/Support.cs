@@ -6,11 +6,21 @@ namespace Jellyfin.Plugin.Dimfall.Tests;
 
 public sealed class Clock : TimeProvider
 {
+    private long _ticks;
+
     public DateTimeOffset Now { get; set; } = new(2026, 1, 10, 12, 0, 0, TimeSpan.Zero);
+
+    public override long TimestampFrequency => TimeSpan.TicksPerSecond;
 
     public override DateTimeOffset GetUtcNow() => Now;
 
-    public void Pass(double seconds) => Now = Now.AddSeconds(seconds);
+    public override long GetTimestamp() => _ticks;
+
+    public void Pass(double seconds)
+    {
+        Now = Now.AddSeconds(seconds);
+        _ticks += (long)(seconds * TimeSpan.TicksPerSecond);
+    }
 }
 
 // Stands in for Dimfall. Answers as the contract says unless a test says otherwise.
