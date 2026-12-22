@@ -54,9 +54,11 @@ public sealed class Pairing(Store store, DimfallClient client, Sync sync, Plugin
             {
                 var request = new PairRequest(code.Trim(), server, apiKey, info.Version);
                 var answer = await client.PairAsync(url, request, token).ConfigureAwait(false);
-                if (answer.Body is not { Key.Length: > 0 } paired)
+                if (answer.Body is not { } paired || !DimfallClient.IsKey(paired.Key))
                 {
-                    return new Outcome(false, Messages.Pairing(answer.Status, answer.Code, answer.RetryAfter));
+                    return new Outcome(false, answer.Ok
+                        ? Messages.Trouble(0, "not_dimfall")
+                        : Messages.Pairing(answer.Status, answer.Code, answer.RetryAfter));
                 }
 
                 var earlier = store.State.Url ?? store.State.LastUrl;
@@ -78,7 +80,9 @@ public sealed class Pairing(Store store, DimfallClient client, Sync sync, Plugin
                 });
                 keep = paired.KeepApiKey;
                 sync.Reset();
-                return new Outcome(true, Messages.Connected(earlier == url ? null : earlier));
+                var message = Messages.Connected(earlier == url ? null : earlier);
+                // Paired in memory, but a restart would not find it on disk.
+                return new Outcome(true, store.Failing ? $"{message} {Messages.ConnectionNotSaved}" : message);
             }
             // Also after a failure: a key that Dimfall did not keep must not stay in Jellyfin.
             finally

@@ -18,6 +18,12 @@ public sealed class DimfallClient(HttpMessageHandler handler, TimeProvider clock
 {
     private readonly HttpClient _http = new(handler) { Timeout = TimeSpan.FromSeconds(60), MaxResponseContentBufferSize = 1 << 20 };
 
+    // dfp_ and 43 characters of base64url. Anything else could not even go in a header.
+    public static bool IsKey(string? key) =>
+        key is { Length: 47 }
+        && key.StartsWith("dfp_", StringComparison.Ordinal)
+        && key.All(c => char.IsAsciiLetterOrDigit(c) || c is '-' or '_');
+
     // No redirects, so the key never follows one to another host.
     public static HttpMessageHandler DefaultHandler() => new SocketsHttpHandler
     {
@@ -57,6 +63,11 @@ public sealed class DimfallClient(HttpMessageHandler handler, TimeProvider clock
         CancellationToken token)
         where T : class
     {
+        if (key is not null && !IsKey(key))
+        {
+            return new Answer<T>(0, Code: "bad_key");
+        }
+
         try
         {
             using var request = new HttpRequestMessage(method, $"{url}/api/v1/plugins/jellyfin/{call}") { Content = content };

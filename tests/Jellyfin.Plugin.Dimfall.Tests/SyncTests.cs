@@ -28,7 +28,7 @@ public sealed class SyncTests : IDisposable
         await _rig.Run();
 
         var call = _rig.Dimfall.Calls.Last();
-        Assert.Equal("Bearer dfp_secret", call.Auth);
+        Assert.Equal("Bearer " + FakeDimfall.Key, call.Auth);
         var sent = JsonNode.Parse(call.Body)!["events"]![0]!.AsObject();
         Assert.Equal(
             ["id", "type", "userId", "itemId", "at", "item", "sessionId", "startedAt", "endedAt", "positionSeconds", "playedSeconds", "runtimeSeconds", "playedPercentage"],

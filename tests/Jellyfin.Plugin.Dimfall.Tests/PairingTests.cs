@@ -12,7 +12,7 @@ public sealed class PairingTests : IDisposable
         Assert.True((await _rig.Connect(Rig.Url + "/")).Ok);
 
         Assert.Equal(Rig.Url, _rig.Store.State.Url);
-        Assert.Equal("dfp_secret", _rig.Store.State.Key);
+        Assert.Equal(FakeDimfall.Key, _rig.Store.State.Key);
         Assert.Single(_rig.Keys.Live);
         var sent = _rig.Dimfall.Sent("pair").Single();
         Assert.Equal("jellyfin-key-0", (string?)sent["apiKey"]);
@@ -23,7 +23,7 @@ public sealed class PairingTests : IDisposable
     [Fact]
     public async Task A_key_Dimfall_does_not_want_is_deleted()
     {
-        _rig.Dimfall.Override = (_, _) => FakeDimfall.Json(200, "{\"key\":\"dfp_secret\",\"name\":\"Dimfall\",\"keepApiKey\":false}");
+        _rig.Dimfall.Override = (_, _) => FakeDimfall.Json(200, $"{{\"key\":\"{FakeDimfall.Key}\",\"name\":\"Dimfall\",\"keepApiKey\":false}}");
         Assert.True((await _rig.Connect()).Ok);
         Assert.Empty(_rig.Keys.Live);
     }
@@ -95,7 +95,7 @@ public sealed class PairingTests : IDisposable
 
             // The admin pairs with another Dimfall while this call is under way.
             _rig.Dimfall.Override = (p, _) => p == "pair"
-                ? FakeDimfall.Json(200, "{\"key\":\"dfp_other\",\"name\":\"Dimfall\",\"keepApiKey\":true}")
+                ? FakeDimfall.Json(200, $"{{\"key\":\"{FakeDimfall.OtherKey}\",\"name\":\"Dimfall\",\"keepApiKey\":true}}")
                 : null;
             _rig.Connect("https://other.example").GetAwaiter().GetResult();
             return FakeDimfall.Problem(500, "x");
@@ -116,10 +116,10 @@ public sealed class PairingTests : IDisposable
         var outcome = await _rig.Pairing.DisconnectAsync(CancellationToken.None);
 
         Assert.Equal(Messages.Disconnected, outcome.Message);
-        Assert.Equal((HttpMethod.Delete, "pair", "Bearer dfp_secret"), (_rig.Dimfall.Calls.Last().Method, _rig.Dimfall.Calls.Last().Path, _rig.Dimfall.Calls.Last().Auth));
+        Assert.Equal((HttpMethod.Delete, "pair", "Bearer " + FakeDimfall.Key), (_rig.Dimfall.Calls.Last().Method, _rig.Dimfall.Calls.Last().Path, _rig.Dimfall.Calls.Last().Auth));
         Assert.Null(_rig.Store.State.Key);
         Assert.Equal(0, _rig.Store.Count);
-        Assert.DoesNotContain("dfp_secret", File.ReadAllText(Path.Combine(_rig.Folder, "state.json")));
+        Assert.DoesNotContain(FakeDimfall.Key, File.ReadAllText(Path.Combine(_rig.Folder, "state.json")));
     }
 
     [Fact]

@@ -13,6 +13,8 @@ public static class Messages
     public const string DisconnectedUntold = "Disconnected here, but Dimfall could not be told. Disconnect the plugin in Dimfall too: Manage, Media servers.";
     public const string NotSaved = "But this could not be saved, so a restart may bring the connection back. The plugin keeps trying.";
 
+    public const string ConnectionNotSaved = "But this could not be saved, so a restart may lose the connection. The plugin keeps trying.";
+
     public static string Connected(string? earlier) => earlier is null
         ? "Connected."
         : $"Connected. The earlier Dimfall at {earlier} can still read Jellyfin with its API key until you delete that key under Dashboard, API Keys.";
@@ -42,6 +44,7 @@ public static class Messages
 
     public static string Trouble(int status, string? code) => status switch
     {
+        0 when code == "bad_key" => "The stored key is damaged. Disconnect, then connect again with a new code.",
         0 when code == "not_dimfall" => "The answer at that address is not from Dimfall. Check Dimfall's address.",
         0 => "Dimfall could not be reached. Check the address and that Dimfall is running.",
         >= 300 and < 400 => "Dimfall's address redirects elsewhere. Enter the address it ends up at, often the https one.",

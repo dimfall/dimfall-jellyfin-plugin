@@ -218,7 +218,7 @@ public sealed class Sync(Store store, DimfallClient client, Tracker tracker, Plu
             _statusAt = started;
             Change(key, s => s with
             {
-                Users = body.Users is null ? s.Users : [.. body.Users.Select(Wire.Id)],
+                Users = body.Users is null ? s.Users : [.. body.Users.OfType<string>().Select(Wire.Id)],
                 TooOld = Older(info.Version, body.MinPluginVersion),
                 ClockSkewSeconds = body.ServerTime is { } time ? Math.Round((time - clock.GetUtcNow()).TotalSeconds) : 0,
                 Problem = null,
@@ -255,7 +255,7 @@ public sealed class Sync(Store store, DimfallClient client, Tracker tracker, Plu
 
             // Accepted and refused alike are done with.
             var done = answer.Body?.Results?
-                .Where(r => r.Status is "accepted" or "refused")
+                .Where(r => r is { Status: "accepted" or "refused" })
                 .Select(r => r.Id)
                 .Intersect(events.Select(q => q.Id))
                 .ToList() ?? [];
@@ -265,7 +265,7 @@ public sealed class Sync(Store store, DimfallClient client, Tracker tracker, Plu
                 return false;
             }
 
-            var accepted = answer.Body!.Results!.Any(r => r.Status == "accepted");
+            var accepted = answer.Body!.Results!.Any(r => r?.Status == "accepted");
             store.Remove(done);
             _failures = 0;
             _batch = BatchSize;

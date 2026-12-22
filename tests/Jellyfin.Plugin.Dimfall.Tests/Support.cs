@@ -26,6 +26,9 @@ public sealed class Clock : TimeProvider
 // Stands in for Dimfall. Answers as the contract says unless a test says otherwise.
 public sealed class FakeDimfall : HttpMessageHandler
 {
+    public const string Key = "dfp_0123456789abcdefghijklmnopqrstuvwxyzABCDEFG";
+    public const string OtherKey = "dfp_GFEDCBAzyxwvutsrqponmlkjihgfedcba9876543210";
+
     public List<(HttpMethod Method, string Path, string? Auth, string Body)> Calls { get; } = [];
 
     public List<string> Users { get; } = ["u1"];
@@ -67,7 +70,7 @@ public sealed class FakeDimfall : HttpMessageHandler
         switch (path)
         {
             case "pair":
-                return Json(200, "{\"key\":\"dfp_secret\",\"name\":\"Dimfall\",\"keepApiKey\":true}");
+                return Json(200, $"{{\"key\":\"{Key}\",\"name\":\"Dimfall\",\"keepApiKey\":true}}");
             case "status":
                 var users = string.Join(',', Users.Select(u => $"\"{u}\""));
                 return Json(200, $"{{\"users\":[{users}],\"minPluginVersion\":\"0.1.0\"}}");
