@@ -4,8 +4,7 @@ using System.Text.Json.Serialization;
 
 namespace Jellyfin.Plugin.Dimfall.Core;
 
-// The JSON between the plugin and Dimfall.
-
+// How both sides write JSON and IDs.
 public static class Wire
 {
     public static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web) { Converters = { new UtcTime() } };
@@ -26,14 +25,19 @@ public static class Wire
     }
 }
 
+// Which Jellyfin is pairing, and the address Dimfall can reach it on.
 public sealed record ServerInfo(string Id, string Name, string Version, string Url);
 
+// Trades the admin's code and a Jellyfin API key for the plugin's own key.
 public sealed record PairRequest(string Code, ServerInfo Server, string ApiKey, string PluginVersion);
 
+// KeepApiKey false means Dimfall has a key already, so the new one can go.
 public sealed record PairResponse(string Key, string? Name, bool KeepApiKey);
 
+// One person playing one item right now.
 public sealed record Playing(string SessionId, string UserId, string ItemId, DateTimeOffset StartedAt);
 
+// The regular sign of life: versions, how much waits and what is playing.
 public sealed record StatusRequest(
     DateTimeOffset SentAt,
     string ServerVersion,
@@ -41,17 +45,22 @@ public sealed record StatusRequest(
     int Waiting,
     IReadOnlyList<Playing> Playing);
 
+// Dimfall's answer: whose watching to send, and the oldest plugin it accepts.
 public sealed record StatusResponse(IReadOnlyList<string>? Users, string? MinPluginVersion, DateTimeOffset? ServerTime);
 
+// What Dimfall did with one event: accepted or refused, else it is sent again.
 public sealed record EventResult(string Id, string Status, string? Code);
 
+// One result for every event in a batch.
 public sealed record EventsResponse(IReadOnlyList<EventResult>? Results);
 
+// The IDs Dimfall matches a title by. Missing ones are left out.
 public sealed record ProviderIds(
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Tmdb,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Imdb,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Tvdb);
 
+// A film or an episode as Jellyfin knows it.
 public sealed record ItemInfo(
     string Kind,
     string Name,
@@ -62,6 +71,7 @@ public sealed record ItemInfo(
     ProviderIds ProviderIds,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] ProviderIds? SeriesProviderIds);
 
+// One person's finished playback.
 public sealed record SessionEvent(
     string Id,
     string Type,
@@ -77,4 +87,5 @@ public sealed record SessionEvent(
     long? RuntimeSeconds,
     int PlayedPercentage);
 
+// Something marked or unmarked as watched by hand.
 public sealed record MarkEvent(string Id, string Type, string UserId, string ItemId, DateTimeOffset At, ItemInfo Item);

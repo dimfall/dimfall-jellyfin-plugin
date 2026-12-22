@@ -3,6 +3,7 @@ using System.Net.Sockets;
 
 namespace Jellyfin.Plugin.Dimfall.Core;
 
+// Checks the addresses an admin types in.
 public static class Address
 {
     // An http or https address without a trailing slash, or null.

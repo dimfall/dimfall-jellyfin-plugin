@@ -5,6 +5,7 @@ namespace Jellyfin.Plugin.Dimfall.Core;
 // Turns what happened into events in the queue, for linked people only.
 public sealed class Recorder(Store store, TimeProvider clock)
 {
+    // One event for every linked person in the session. False when there is none.
     public bool Session(Finished finished)
     {
         var added = false;
@@ -32,6 +33,7 @@ public sealed class Recorder(Store store, TimeProvider clock)
         return added;
     }
 
+    // One event for a mark by hand. False when that person is not linked.
     public bool Mark(string userId, string itemId, ItemInfo item, bool played)
     {
         if (!Linked([userId]).Any())
@@ -45,6 +47,7 @@ public sealed class Recorder(Store store, TimeProvider clock)
         return true;
     }
 
+    // Nobody is linked while there is no pairing.
     private IEnumerable<string> Linked(IEnumerable<string> users)
     {
         var state = store.State;

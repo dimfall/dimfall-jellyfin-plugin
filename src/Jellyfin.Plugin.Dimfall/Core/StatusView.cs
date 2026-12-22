@@ -10,6 +10,7 @@ public sealed record StatusView(bool Paired, string? Url, string Line, IReadOnly
             ? new StatusView(false, null, Messages.NoFolder(store.Folder), [])
             : Of(store.State, store.Count, store.Failing ? Messages.FolderTrouble(store.Folder) : null);
 
+    // The line about the connection, and what the admin should do something about.
     public static StatusView Of(State state, int waiting, string? trouble = null)
     {
         if (state.Key is null)

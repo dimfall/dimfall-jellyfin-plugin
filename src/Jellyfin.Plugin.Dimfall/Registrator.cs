@@ -7,6 +7,8 @@ using Microsoft.Extensions.Logging;
 
 namespace Jellyfin.Plugin.Dimfall;
 
+// Jellyfin calls this at startup. Everything is a singleton, so the web requests of the
+// settings page and the background sender share the same store and pairing state.
 public class Registrator : IPluginServiceRegistrator
 {
     public void RegisterServices(IServiceCollection serviceCollection, IServerApplicationHost applicationHost)

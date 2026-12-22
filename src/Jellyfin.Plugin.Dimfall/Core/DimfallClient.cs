@@ -18,6 +18,7 @@ public sealed class DimfallClient(HttpMessageHandler handler, TimeProvider clock
 {
     private readonly HttpClient _http = new(handler) { Timeout = TimeSpan.FromSeconds(60), MaxResponseContentBufferSize = 1 << 20 };
 
+    // No redirects, so the key never follows one to another host.
     public static HttpMessageHandler DefaultHandler() => new SocketsHttpHandler
     {
         AllowAutoRedirect = false,
@@ -46,6 +47,7 @@ public sealed class DimfallClient(HttpMessageHandler handler, TimeProvider clock
 
     public void Dispose() => _http.Dispose();
 
+    // Never throws for a network or server problem; the answer says what happened.
     private async Task<Answer<T>> SendAsync<T>(
         HttpMethod method,
         string url,

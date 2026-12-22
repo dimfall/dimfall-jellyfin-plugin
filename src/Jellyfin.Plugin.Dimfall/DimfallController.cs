@@ -8,6 +8,7 @@ using Microsoft.AspNetCore.Mvc;
 
 namespace Jellyfin.Plugin.Dimfall;
 
+// What the admin filled in on the settings page.
 public sealed record ConnectRequest(string? Url, string? Code, string? ServerUrl);
 
 // What the settings page calls. Admins only.
@@ -45,8 +46,10 @@ public class DimfallController(
     public async Task<ContentResult> Disconnect() =>
         Json(await pairing.DisconnectAsync(CancellationToken.None).ConfigureAwait(false));
 
+    // Writes the JSON ourselves, so Jellyfin's own naming rules do not apply.
     private ContentResult Json(object value) => Content(JsonSerializer.Serialize(value, Wire.Json), "application/json");
 
+    // Jellyfin's API keys, as Pairing needs them.
     private sealed class ApiKeys(IAuthenticationManager authentication) : IApiKeys
     {
         private const string Name = "Dimfall";
