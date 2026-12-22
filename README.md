@@ -61,6 +61,10 @@ The plugin talks only to the Dimfall server you enter. It reports what linked pe
 as played; for anyone else on your Jellyfin it sends nothing. If Dimfall is down or something goes
 wrong, Jellyfin goes on as usual.
 
+<p align="center">
+  <img src="docs/images/settings.png" width="720" alt="The Dimfall settings page on a Jellyfin server called Living room: connected to Dimfall, with fields for Dimfall's address, a pairing code and Jellyfin's address, and buttons to connect or disconnect.">
+</p>
+
 ## Versions
 
 | Jellyfin | Status |
