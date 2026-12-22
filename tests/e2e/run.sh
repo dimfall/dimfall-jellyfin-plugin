@@ -32,7 +32,8 @@ $docker create --name $fake --network $net $quiet --memory 256m \
 $docker cp "$here/." $fake:/e2e
 $docker start $fake >/dev/null
 
-$docker create --name $jf --network $net $quiet --memory 2g \
+# The made-up DNS server makes lookups fail at once, else scanning waits out every one of them.
+$docker create --name $jf --network $net $quiet --memory 2g --dns 127.0.0.1 \
   -v dfplugin-config:/config -v dfplugin-cache:/cache "jellyfin/jellyfin:$tag" >/dev/null
 # The leading folder has to exist before a copy into it, so copy a prepared tree.
 tree=$(mktemp -d -t dfplugin.XXXXXX)
