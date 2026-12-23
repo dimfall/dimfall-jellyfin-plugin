@@ -16,6 +16,7 @@ The plugin that connects [Jellyfin](https://jellyfin.org) to
 [![Jellyfin 10.11 and 12](https://img.shields.io/badge/jellyfin-10.11%20%7C%2012-00a4dc?logo=jellyfin&logoColor=white)](#versions)
 [![License: GPL-3.0](https://img.shields.io/badge/license-GPL--3.0-blue)](LICENSE)
 
+[Install](#install) ·
 [What it does](#what-it-does) ·
 [How it works](#how-it-works) ·
 [Without the plugin](#without-the-plugin) ·
@@ -24,9 +25,26 @@ The plugin that connects [Jellyfin](https://jellyfin.org) to
 
 </div>
 
-> **Not released yet.** The first version works and is being tested; it needs a version of Dimfall
-> that is not out yet either. Follow the repository (**Watch → Custom → Releases**) to hear when
-> you can install it. To build it yourself, see [CONTRIBUTING.md](CONTRIBUTING.md).
+## Install
+
+You need Jellyfin 10.11 or 12, and a Dimfall that shows **Dimfall plugin** on your server's card
+under **Settings → Media servers**.
+
+1. In Jellyfin, open **Dashboard → Plugins → Manage repositories** and add:
+
+   ```text
+   https://dimfall.github.io/dimfall-jellyfin-plugin/manifest.json
+   ```
+
+2. Choose **Dimfall** in the list of plugins, install it, and restart Jellyfin.
+3. In Dimfall, an admin opens **Settings → Media servers** and chooses **Make a code**.
+4. In Jellyfin, open **Dashboard → Plugins → Dimfall** and enter Dimfall's address and the code. A
+   code works once, for ten minutes.
+5. Everyone links their own Jellyfin account in Dimfall, if they had not yet.
+
+Jellyfin keeps the plugin up to date by itself. To install it by hand, take the zip for your
+Jellyfin from the [releases](https://github.com/dimfall/dimfall-jellyfin-plugin/releases) and see
+[CONTRIBUTING.md](CONTRIBUTING.md#try-it-on-a-real-jellyfin).
 
 ## What it does
 
@@ -51,11 +69,6 @@ Plans can change while it is being built. Ideas are welcome in the
 [discussions](https://github.com/dimfall/dimfall/discussions).
 
 ## How it works
-
-1. In Dimfall, an admin asks for a code under **Manage → Media servers**.
-2. In Jellyfin, enter Dimfall's address and that code on the plugin's page. A code works once, for
-   ten minutes.
-3. Everyone links their own Jellyfin account in Dimfall, as they do today.
 
 The plugin talks only to the Dimfall server you enter. It reports what linked people play and mark
 as played; for anyone else on your Jellyfin it sends nothing. If Dimfall is down or something goes

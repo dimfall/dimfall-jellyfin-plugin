@@ -8,11 +8,15 @@ project=src/Jellyfin.Plugin.Dimfall
 version=$(sed -n 's:.*<Version>\(.*\)</Version>.*:\1:p' $project/Jellyfin.Plugin.Dimfall.csproj)
 rm -rf artifacts
 
-# framework, Jellyfin series, lowest server it loads on
-for build in "net9.0 10.11 10.11.0.0" "net10.0 12 12.0.0.0"; do
+# "autoUpdate" has to be true in meta.json: Jellyfin keeps what the zip says.
+# framework, Jellyfin series, lowest server it loads on, last part of the version.
+# Jellyfin installs the highest version that fits the server. The one for 12 is higher, so whoever
+# updates Jellyfin from 10.11 to 12 gets the right build as an update.
+for build in "net9.0 10.11 10.11.0.0 0" "net10.0 12 12.0.0.0 1"; do
   set -- $build
   out=artifacts/jellyfin-$2
-  dotnet publish $project -c Release -f "$1" -o "$out/publish"
+  # Jellyfin shows and removes a plugin by the DLL's own version, so it is the same number.
+  dotnet publish $project -c Release -f "$1" -o "$out/publish" -p:AssemblyVersion="$version.$4"
   cp "$out/publish/Jellyfin.Plugin.Dimfall.dll" "$out/"
   rm -rf "$out/publish"
   cat >"$out/meta.json" <<JSON
@@ -23,10 +27,10 @@ for build in "net9.0 10.11 10.11.0.0" "net10.0 12 12.0.0.0"; do
   "overview": "Connects Jellyfin and Dimfall",
   "category": "General",
   "owner": "dimfall",
-  "version": "$version.0",
+  "version": "$version.$4",
   "targetAbi": "$3",
   "status": "Active",
-  "autoUpdate": false,
+  "autoUpdate": true,
   "assemblies": []
 }
 JSON
