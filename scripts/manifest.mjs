@@ -45,6 +45,6 @@ function compare(a, b) {
 
 const { guid, name, description, overview, category, owner } = newest;
 const imageUrl =
-  "https://raw.githubusercontent.com/dimfall/dimfall-jellyfin-plugin/main/docs/images/icon.png";
+  "https://raw.githubusercontent.com/dimfall/dimfall-jellyfin-plugin/main/docs/images/logo.png";
 const plugin = { guid, name, description, overview, category, owner, imageUrl, versions };
 process.stdout.write(`${JSON.stringify([plugin], null, 2)}\n`);

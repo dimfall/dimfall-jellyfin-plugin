@@ -105,6 +105,9 @@ const phases = {
     const [mine] = await plugin(token);
     assert.equal(mine.Status, "Active");
     console.log("installed:", mine.Version);
+    // From the package itself: this network cannot reach GitHub.
+    assert.equal(mine.HasImage, true, "a picture in the dashboard");
+    await call("GET", `/Plugins/${mine.Id}/${mine.Version}/Image`, { token });
     const done = await call("POST", "/Dimfall/Connect", {
       token,
       body: { url: DIMFALL, code: "TESTCODE2345", serverUrl: JELLYFIN },
