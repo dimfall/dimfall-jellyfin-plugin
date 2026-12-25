@@ -1,5 +1,7 @@
 # Writes the manifest.json that Jellyfin reads as a plugin repository, from every published release,
 # and puts it on GitHub Pages. Settings → Pages takes "GitHub Actions" as the source.
+# A release runs on its tag, and Pages only takes deployments from main: there it starts itself
+# again on main.
 name: Plugin repository
 
 on:
@@ -11,11 +13,22 @@ permissions:
   contents: read
 
 concurrency:
-  group: manifest
+  group: manifest-${{ github.event_name }}
   cancel-in-progress: false
 
 jobs:
+  on-main:
+    if: github.event_name == 'release'
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write # start this workflow on main
+    steps:
+      - run: gh workflow run manifest.yml --ref main --repo "$GITHUB_REPOSITORY"
+        env:
+          GH_TOKEN: ${{ github.token }}
+
   build:
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
