@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.1.0 (not released yet)
+## 0.1.0
 
 - Connect Jellyfin to Dimfall with one code.
 - What linked people play, and what they mark by hand, is in Dimfall within seconds.

@@ -1,0 +1,66 @@
+# Writes the manifest.json that Jellyfin reads as a plugin repository, from every published release,
+# and puts it on GitHub Pages. Settings → Pages takes "GitHub Actions" as the source.
+# A release runs on its tag, and Pages only takes deployments from main: there it starts itself
+# again on main.
+name: Plugin repository
+
+on:
+  release:
+    types: [published, edited, unpublished, deleted]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: manifest-${{ github.event_name }}
+  cancel-in-progress: false
+
+jobs:
+  on-main:
+    if: github.event_name == 'release'
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write # start this workflow on main
+    steps:
+      - run: gh workflow run manifest.yml --ref main --repo "$GITHUB_REPOSITORY"
+        env:
+          GH_TOKEN: ${{ github.token }}
+
+  build:
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+          persist-credentials: false
+      - name: Write the manifest
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/releases" | jq add > releases.json
+          for tag in $(jq -r '.[] | select((.draft or .prerelease) | not) | .tag_name' releases.json); do
+            gh release download "$tag" --repo "$GITHUB_REPOSITORY" --pattern '*.zip' --dir "zips/$tag"
+            for zip in "zips/$tag"/*.zip; do unzip -p "$zip" meta.json > "$zip.json"; done
+          done
+          mkdir site
+          node scripts/manifest.mjs releases.json zips > site/manifest.json
+          cat site/manifest.json
+      - uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d # v6.0.0
+      - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
+        with:
+          path: site
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write # publish to GitHub Pages
+      id-token: write # prove the deployment came from this workflow
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
